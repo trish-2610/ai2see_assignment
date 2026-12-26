@@ -1,0 +1,11 @@
+{
+  "model_id": "openai/clip-vit-base-patch16",
+  "model_revision": "57c216476eefef5ab752ec549e440a49ae4ae5f3",
+  "device": "cpu",
+  "sample_fps": 2.0,
+  "videos": 4,
+  "frames_processed": 480,
+  "views_per_frame": 3,
+  "indexing_seconds": 347.52,
+  "index_size_bytes": 18192178
+}
