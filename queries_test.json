@@ -1,0 +1,6 @@
+[
+  {"id": "T1_left_after", "text": "Show a pedestrian walking left across the foreground after the bus and bicycle are gone."},
+  {"id": "T2_right_after", "text": "Show a pedestrian walking right across the foreground after the bus and bicycle are gone."},
+  {"id": "T3_left_before", "text": "Show a pedestrian walking left across the foreground before the bus and bicycle arrive."},
+  {"id": "T4_plain", "text": "Show a pedestrian in the foreground."}
+]

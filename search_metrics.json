@@ -1,0 +1,6 @@
+{
+  "device": "cpu",
+  "queries": 5,
+  "median_warm_query_ms": 24.3,
+  "max_warm_query_ms": 84.87
+}

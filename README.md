@@ -1,0 +1,40 @@
+# Video moment search (Checkpoint 1)
+
+Finds the moment in a set of videos that best matches a text query, using CLIP.
+
+## Setup (Python 3.10+)
+
+    python -m venv .venv
+    # Windows PowerShell: .venv\Scripts\Activate.ps1
+    # macOS / Linux:      source .venv/bin/activate
+    pip install -r requirements.txt
+
+Put the videos in `videos/` (V1.mp4, V2.mp4). They are not committed.
+
+## Run
+
+    python main.py index --videos videos --out index
+    python main.py search --index index --queries queries.json --out answers.json
+
+The first run downloads the model weights. Search also writes `contact_sheet.jpg`,
+`top5_sheet.jpg` and `search_metrics.json` next to `answers.json`.
+
+## Design
+
+- Model: `openai/clip-vit-base-patch16`; the exact revision is saved in `index/meta.json`.
+- Sampling: 2 frames per second. A person, bike or bus stays in view for about a second
+  or more, so 0.5 s steps should rarely miss one, and two one-minute clips give only
+  about 240 frames. Timestamps come from the video's presentation times.
+- Views: each frame is embedded three times (whole frame padded to square, and two
+  square end crops) so the sides are not cut off and small objects appear larger.
+- Score: cosine similarity between the query and the frame's best view. It ranks
+  frames; it is not a probability.
+- `status` is always `FOUND`. Rejecting queries with no match is not implemented.
+
+## Known limits
+
+- Frames are scored one at a time, so direction ("walking left"), motion and order
+  ("after the bus is gone") are not understood.
+- Very small or distant objects may be missed.
+
+Data credit: see CREDIT.txt.
