@@ -1,7 +1,7 @@
 .venv/
 __pycache__/
 videos/
-index/
+index*/
 *.mp4
 *.avi
 *.mov

@@ -25,8 +25,8 @@ The first run downloads the model weights. Search also writes `contact_sheet.jpg
 - Sampling: 2 frames per second. A person, bike or bus stays in view for about a second
   or more, so 0.5 s steps should rarely miss one, and two one-minute clips give only
   about 240 frames. Timestamps come from the video's presentation times.
-- Views: each frame is embedded three times (whole frame padded to square, and two
-  square end crops) so the sides are not cut off and small objects appear larger.
+- Views: each frame is embedded nine times (whole frame padded to square, two
+  square end crops and six overlapping tiles) so small objects appear larger.
 - Score: cosine similarity between the query and the frame's best view. It ranks
   frames; it is not a probability.
 - `status` is always `FOUND`. Rejecting queries with no match is not implemented.
@@ -38,3 +38,5 @@ The first run downloads the model weights. Search also writes `contact_sheet.jpg
 - Very small or distant objects may be missed.
 
 Data credit: see CREDIT.txt.
+
+Test: `python -m unittest discover tests`

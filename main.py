@@ -17,7 +17,8 @@ from transformers import CLIPModel, CLIPTokenizer
 
 MODEL_ID = "openai/clip-vit-base-patch16"
 SAMPLE_FPS = 2.0      # one frame every 0.5 s
-BATCH_FRAMES = 16
+BATCH_FRAMES = 8
+TILE_COLS, TILE_ROWS = 3, 2
 THUMB_WIDTH = 480
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv"}
 CLIP_MEAN = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
@@ -54,8 +55,20 @@ def sample_frames(path, fps):
                     next_t += 1.0 / fps
 
 
+def tile_boxes(w, h):
+    """Evenly spaced, overlapping square crops that together cover the whole frame."""
+    side = min(w, h, max(-(-w // TILE_COLS), -(-h // TILE_ROWS)))
+    cols = max(TILE_COLS, -(-w // side))
+    rows = max(TILE_ROWS, -(-h // side))
+    xs = [round(i * (w - side) / (cols - 1)) for i in range(cols)]
+    ys = [round(i * (h - side) / (rows - 1)) for i in range(rows)]
+    return [(x, y, x + side, y + side) for y in ys for x in xs]
+
+
 def make_views(img):
-    """Three square views: whole frame (padded), then the two ends of the long side.
+    """Square views: whole frame (padded), the two ends of the long side, then tiles.
+
+    Tiles give small objects more of CLIP's 224x224 input.
 
     CLIP takes square input. A plain centre crop would cut off the sides of a wide
     frame, and the end crops also make small objects look larger.
@@ -66,7 +79,7 @@ def make_views(img):
     padded.paste(img, ((long_side - w) // 2, (long_side - h) // 2))
     first = img.crop((0, 0, short_side, short_side))
     last = img.crop((w - short_side, h - short_side, w, h))
-    return [padded, first, last]
+    return [padded, first, last] + [img.crop(b) for b in tile_boxes(w, h)]
 
 
 def to_tensor(img, size):
@@ -107,7 +120,7 @@ def build_index(videos_dir, out_dir):
     def flush():
         if pending:
             emb = embed_images(model, [v for views in pending for v in views], device)
-            chunks.append(emb.reshape(len(pending), 3, -1))
+            chunks.append(emb.reshape(len(pending), len(pending[0]), -1))
             pending.clear()
 
     for path in videos:
@@ -139,7 +152,7 @@ def build_index(videos_dir, out_dir):
         "sample_fps": SAMPLE_FPS,
         "videos": len(videos),
         "frames_processed": len(frames),
-        "views_per_frame": 3,
+        "views_per_frame": chunks[0].shape[1],
         "indexing_seconds": round(elapsed, 2),
         "index_size_bytes": size,
     }
@@ -181,7 +194,7 @@ def search(index_dir, queries_path, out_path):
     for q in queries:
         started = time.perf_counter()
         text = embed_text(model, tokenizer, q["text"], device)
-        scores = (embeddings @ text).max(axis=1)      # best of the 3 views per frame
+        scores = (embeddings @ text).max(axis=1)      # best view per frame
         order = np.argsort(-scores, kind="stable")
         latencies.append((time.perf_counter() - started) * 1000)
 
