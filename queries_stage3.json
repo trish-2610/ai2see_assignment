@@ -1,22 +1,9 @@
 [
-  {
-    "id": "Q01",
-    "text": "Find the indoor waiting area with several rows of benches."
-  },
-  {
-    "id": "Q02",
-    "text": "Show a large white bus passing through the foreground of a parking lot."
-  },
-  {
-    "id": "Q03",
-    "text": "Find someone riding a bicycle between parked cars."
-  },
-  {
-    "id": "Q04",
-    "text": "Find a person seated on a pink or red bench near a window."
-  },
-  {
-    "id": "Q05",
-    "text": "Show a pedestrian walking left across the foreground after the bus and bicycle are gone."
-  }
+  {"id": "Q14", "text": "Show a cyclist riding across the wooden floor of the gym."},
+  {"id": "Q15", "text": "Show the small freestanding sign on a slim black pole beside the pale wall in the waiting room."},
+  {"id": "Q16", "text": "Find a bright yellow school bus driving past the parked cars."},
+  {"id": "Q17", "text": "Show a light-colored handbag on a black bench beside a seated person wearing a light top."},
+  {"id": "Q18", "text": "Find a person in the locker-lined hallway wearing a bright yellow motorcycle helmet."},
+  {"id": "Q19", "text": "Show an exchange across the snack table as the customer in dark sunglasses reaches toward the seller."},
+  {"id": "Q20", "text": "Find a red bicycle parked beside the pink bench in the waiting room."}
 ]
