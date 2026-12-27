@@ -9,3 +9,9 @@
 
 ## Checkpoint 3
 - `search` now verifies CLIP top-5 frames with BLIP and can return NOT_FOUND (see REJECTION_NOTES.md).
+
+## Checkpoint 4
+- Handles "X before/after Y" queries by ordering frames within one video.
+- Caches the BLIP image-encoder output per frame during a search run.
+- Added `bench.py`, temporal and cache tests.
+- Event-order answers are no longer rejected by BLIP. Report in REPORT.md.

@@ -41,3 +41,13 @@ The first run downloads the model weights. Search also writes `contact_sheet.jpg
 Data credit: see CREDIT.txt.
 
 Test: `python -m unittest discover tests`
+
+## Event order
+"X before Y" and "X after Y" queries are split into two searches. The target frame must come
+before or after the anchor event in the same video. These answers are not rejected by BLIP.
+See REPORT.md for measurements and limits.
+
+## Benchmark
+
+    python bench.py --index index_v2 --queries all_public.json --out results/bench_baseline.json --no-cache
+    python bench.py --index index_v2 --queries all_public.json --out results/bench_final.json

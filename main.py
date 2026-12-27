@@ -6,6 +6,7 @@
 
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ VERIFIER_ID = "Salesforce/blip-itm-base-coco"
 VERIFIER_REVISION = "bed8ad38cb2d04a5a4bdf2d071b3c3c0a4aa724c"
 VERIFY_TOP_K = 5
 REJECT_BELOW = 0.15   # minimum BLIP match probability; see REJECTION_NOTES.md
+ANCHOR_MARGIN = 0.02  # frames this close to a video's best anchor score count as the anchor event
 SAMPLE_FPS = 2.0      # one frame every 0.5 s
 BATCH_FRAMES = 8
 TILE_COLS, TILE_ROWS = 3, 2
@@ -116,13 +118,71 @@ def load_verifier(device):
 
 
 @torch.inference_mode()
-def match_probability(verifier, image_paths, text, device):
-    """Highest BLIP image-text match probability among the candidate frames."""
+def match_probability(verifier, image_paths, text, device, cache=None):
+    """Highest BLIP image-text match probability among the candidate frames.
+
+    The image encoder depends only on the frame, so its output can be reused
+    across queries. `cache` is a dict {image path: features}, or None to disable.
+    """
     model, processor = verifier
-    images = [Image.open(p).convert("RGB") for p in image_paths]
-    inputs = processor(images=images, text=[text] * len(images),
-                       return_tensors="pt", padding=True).to(device)
-    return float(model(**inputs).itm_score.softmax(dim=-1)[:, 1].max())
+    store = {} if cache is None else cache
+    missing = [p for p in image_paths if str(p) not in store]
+    if missing:
+        images = [Image.open(p).convert("RGB") for p in missing]
+        pixels = processor(images=images, return_tensors="pt").pixel_values.to(device)
+        for path, features in zip(missing, model.vision_model(pixel_values=pixels)[0]):
+            store[str(path)] = features.clone()
+    image_embeds = torch.stack([store[str(p)] for p in image_paths])
+    tokens = processor(text=[text] * len(image_paths), return_tensors="pt",
+                       padding=True, truncation=True).to(device)
+    output = model.text_encoder(
+        input_ids=tokens.input_ids, attention_mask=tokens.attention_mask,
+        encoder_hidden_states=image_embeds,
+        encoder_attention_mask=torch.ones(image_embeds.shape[:-1], dtype=torch.long,
+                                          device=image_embeds.device))
+    logits = model.itm_head(output[0][:, 0, :])
+    return float(logits.softmax(dim=-1)[:, 1].max())
+
+
+def parse_temporal(text):
+    """Split "X before/after Y" into (target, relation, anchor, gone), or return None."""
+    text = text.strip().rstrip(".")
+    lead = re.match(r"^(after|before)\s+(.+?),\s*(?:show|find)\s+(.+)$", text, re.I)
+    if lead:
+        relation, anchor, target = lead.groups()
+    else:
+        tail = re.match(r"^(.+?),?\s+\b(after|before)\b\s+(.+)$", text, re.I)
+        if not tail:
+            return None
+        target, relation, anchor = tail.groups()
+    gone = bool(re.search(r"\b(gone|disappears?|disappeared|has left|have left)\b", anchor, re.I))
+    anchor = re.sub(r"\s+(is|are|has|have)?\s*(gone|disappear(s|ed)?|left|appears?|appeared|"
+                    r"arrives?|arrived( there)?)$", "", anchor, flags=re.I)
+    return target.strip(), relation.lower(), anchor.strip(), gone
+
+
+def temporal_candidates(frames, target_scores, anchor_scores, relation, gone):
+    """Order the frames that satisfy the time relation, best first.
+
+    Videos are ranked by (best allowed target score + best anchor score). The anchor
+    time is the first frame near that video's best anchor score, or the last such
+    frame when the query says the anchor is gone.
+    """
+    options = []
+    for video in sorted({f["video_id"] for f in frames}):
+        ids = [i for i, f in enumerate(frames) if f["video_id"] == video]
+        peak = max(anchor_scores[i] for i in ids)
+        times = [frames[i]["time_s"] for i in ids if anchor_scores[i] >= peak - ANCHOR_MARGIN]
+        if relation == "after":
+            edge = max(times) if gone else min(times)
+            allowed = [i for i in ids if frames[i]["time_s"] > edge]
+        else:
+            edge = min(times)
+            allowed = [i for i in ids if frames[i]["time_s"] < edge]
+        if allowed:
+            allowed.sort(key=lambda i: -target_scores[i])
+            options.append((target_scores[allowed[0]] + peak, allowed))
+    return max(options, key=lambda o: o[0])[1] if options else []
 
 
 def make_answer(query_id, best, probability):
@@ -207,32 +267,62 @@ def contact_sheet(rows, index_dir, out_path):
     sheet.save(out_path, quality=90)
 
 
-def search(index_dir, queries_path, out_path):
+def load_search(index_dir, use_cache=True):
+    """Load the index and both models once."""
     index = Path(index_dir)
     meta = json.loads((index / "meta.json").read_text(encoding="utf-8"))
-    frames = json.loads((index / "frames.json").read_text(encoding="utf-8"))
-    embeddings = np.load(index / "embeddings.npy")
-    queries = json.loads(Path(queries_path).read_text(encoding="utf-8-sig"))
-
     device = pick_device()
     model, tokenizer = load_model(meta["model_id"], meta["model_revision"], device)
-    verifier = load_verifier(device)
-    embed_text(model, tokenizer, "warm up", device)  # so latency below is "warm"
+    return {"index": index, "device": device, "model": model, "tokenizer": tokenizer,
+            "verifier": load_verifier(device),
+            "frames": json.loads((index / "frames.json").read_text(encoding="utf-8")),
+            "embeddings": np.load(index / "embeddings.npy"),
+            "cache": {} if use_cache else None}
+
+
+def answer_query(state, query):
+    """Return (answer, top frames, verification probability)."""
+    frames = state["frames"]
+
+    def clip_scores(text):
+        vector = embed_text(state["model"], state["tokenizer"], text, state["device"])
+        return (state["embeddings"] @ vector).max(axis=1)      # best view per frame
+
+    text, order, ordered_by_time = query["text"], [], False
+    temporal = parse_temporal(text)
+    if temporal:
+        target, relation, anchor, gone = temporal
+        scores = clip_scores(target)
+        order = temporal_candidates(frames, scores, clip_scores(anchor), relation, gone)
+        if order:
+            text, ordered_by_time = target, True
+    if not order:                      # not temporal, or no frame satisfies the order
+        scores = clip_scores(text)
+        order = np.argsort(-scores, kind="stable")
+    top = [{**frames[i], "score": float(scores[i])} for i in order[:VERIFY_TOP_K]]
+    probability = match_probability(state["verifier"],
+                                    [state["index"] / f["thumb"] for f in top],
+                                    text, state["device"], state["cache"])
+    # BLIP rejected correct event-order frames (Q22 scored 0.000), so it is not used to
+    # reject them. The limit: an event-order query with no real match is not rejected.
+    answer = make_answer(query["id"], top[0], 1.0 if ordered_by_time else probability)
+    return answer, top, probability
+
+
+def search(index_dir, queries_path, out_path):
+    queries = json.loads(Path(queries_path).read_text(encoding="utf-8-sig"))
+    state = load_search(index_dir)
+    index, device = state["index"], state["device"]
+    embed_text(state["model"], state["tokenizer"], "warm up", device)
 
     answers, best_rows, top_rows, latencies = [], [], [], []
     for q in queries:
         started = time.perf_counter()
-        text = embed_text(model, tokenizer, q["text"], device)
-        scores = (embeddings @ text).max(axis=1)      # best view per frame
-        order = np.argsort(-scores, kind="stable")
-        top = [{**frames[i], "score": float(scores[i])} for i in order[:VERIFY_TOP_K]]
-        best = top[0]
-        probability = match_probability(verifier, [index / f["thumb"] for f in top],
-                                        q["text"], device)
+        answer, top, probability = answer_query(state, q)
         latencies.append((time.perf_counter() - started) * 1000)
-        answers.append(make_answer(q["id"], best, probability))
-        label = f"{q['id']} [{answers[-1]['status']}, verify={probability:.3f}]: {q['text']}"
-        best_rows.append((label, [best]))
+        answers.append(answer)
+        label = f"{q['id']} [{answer['status']}, verify={probability:.3f}]: {q['text']}"
+        best_rows.append((label, [top[0]]))
         top_rows.append((label, top))
 
     out = Path(out_path)
@@ -242,8 +332,8 @@ def search(index_dir, queries_path, out_path):
         contact_sheet(best_rows, index, out.parent / "contact_sheet.jpg")
         contact_sheet(top_rows, index, out.parent / "top5_sheet.jpg")
         metrics = {"device": device, "queries": len(queries),
-                   "median_warm_query_ms": round(float(np.median(latencies)), 2),
-                   "max_warm_query_ms": round(float(max(latencies)), 2)}
+                   "median_query_ms": round(float(np.median(latencies)), 2),
+                   "max_query_ms": round(float(max(latencies)), 2)}
         (out.parent / "search_metrics.json").write_text(json.dumps(metrics, indent=2),
                                                         encoding="utf-8")
         print(json.dumps(metrics, indent=2))

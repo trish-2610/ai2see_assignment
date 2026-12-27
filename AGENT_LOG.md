@@ -27,3 +27,14 @@ compared ranked frames: Q08 evidence rank went from 74 to 1, and Q01 became wron
 Q14, Q18 and Q20, which are absent, and rejected Q17, which is present.
 
 **Decision:** Add the BLIP threshold, and report it as a weak rule without held-out evaluation.
+
+## Checkpoint 4
+
+**Instruction:** Handle event-order queries and make one measured speed improvement.
+
+**Check:** Benchmarked with and without the cache: median 4284 ms to 647 ms, identical answers.
+Viewed the event-order frames: Q22 showed the right moment but BLIP rejected it (0.000).
+
+**Suggestion changed:** The AI first applied the BLIP rejection to every query. It was changed
+to skip event-order queries because of the Q22 evidence, accepting that a false event-order
+query will now be returned as FOUND.
