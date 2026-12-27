@@ -14,8 +14,13 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw
 from transformers import CLIPModel, CLIPTokenizer
+from transformers import BlipForImageTextRetrieval, BlipProcessor
 
 MODEL_ID = "openai/clip-vit-base-patch16"
+VERIFIER_ID = "Salesforce/blip-itm-base-coco"
+VERIFIER_REVISION = "bed8ad38cb2d04a5a4bdf2d071b3c3c0a4aa724c"
+VERIFY_TOP_K = 5
+REJECT_BELOW = 0.15   # minimum BLIP match probability; see REJECTION_NOTES.md
 SAMPLE_FPS = 2.0      # one frame every 0.5 s
 BATCH_FRAMES = 8
 TILE_COLS, TILE_ROWS = 3, 2
@@ -104,6 +109,29 @@ def embed_text(model, tokenizer, text, device):
     return torch.nn.functional.normalize(features, dim=-1).cpu().numpy()[0]
 
 
+def load_verifier(device):
+    processor = BlipProcessor.from_pretrained(VERIFIER_ID, revision=VERIFIER_REVISION)
+    model = BlipForImageTextRetrieval.from_pretrained(VERIFIER_ID, revision=VERIFIER_REVISION)
+    return model.to(device).eval(), processor
+
+
+@torch.inference_mode()
+def match_probability(verifier, image_paths, text, device):
+    """Highest BLIP image-text match probability among the candidate frames."""
+    model, processor = verifier
+    images = [Image.open(p).convert("RGB") for p in image_paths]
+    inputs = processor(images=images, text=[text] * len(images),
+                       return_tensors="pt", padding=True).to(device)
+    return float(model(**inputs).itm_score.softmax(dim=-1)[:, 1].max())
+
+
+def make_answer(query_id, best, probability):
+    if probability < REJECT_BELOW:
+        return {"id": query_id, "status": "NOT_FOUND"}
+    return {"id": query_id, "status": "FOUND", "video_id": best["video_id"],
+            "time_s": best["time_s"], "score": round(best["score"], 4)}
+
+
 def build_index(videos_dir, out_dir):
     videos = sorted(p for p in Path(videos_dir).iterdir() if p.suffix.lower() in VIDEO_EXTS)
     if not videos:
@@ -188,6 +216,7 @@ def search(index_dir, queries_path, out_path):
 
     device = pick_device()
     model, tokenizer = load_model(meta["model_id"], meta["model_revision"], device)
+    verifier = load_verifier(device)
     embed_text(model, tokenizer, "warm up", device)  # so latency below is "warm"
 
     answers, best_rows, top_rows, latencies = [], [], [], []
@@ -196,13 +225,13 @@ def search(index_dir, queries_path, out_path):
         text = embed_text(model, tokenizer, q["text"], device)
         scores = (embeddings @ text).max(axis=1)      # best view per frame
         order = np.argsort(-scores, kind="stable")
-        latencies.append((time.perf_counter() - started) * 1000)
-
-        top = [{**frames[i], "score": float(scores[i])} for i in order[:5]]
+        top = [{**frames[i], "score": float(scores[i])} for i in order[:VERIFY_TOP_K]]
         best = top[0]
-        answers.append({"id": q["id"], "status": "FOUND", "video_id": best["video_id"],
-                        "time_s": best["time_s"], "score": round(best["score"], 4)})
-        label = f"{q['id']}: {q['text']}"
+        probability = match_probability(verifier, [index / f["thumb"] for f in top],
+                                        q["text"], device)
+        latencies.append((time.perf_counter() - started) * 1000)
+        answers.append(make_answer(q["id"], best, probability))
+        label = f"{q['id']} [{answers[-1]['status']}, verify={probability:.3f}]: {q['text']}"
         best_rows.append((label, [best]))
         top_rows.append((label, top))
 

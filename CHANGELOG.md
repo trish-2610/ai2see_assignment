@@ -6,3 +6,6 @@
 ## Checkpoint 2
 - Searches four videos. Added six overlapping tiles per frame (3 views to 9).
 - Added `tests/test_views.py` and `compare.py`.
+
+## Checkpoint 3
+- `search` now verifies CLIP top-5 frames with BLIP and can return NOT_FOUND (see REJECTION_NOTES.md).

@@ -29,7 +29,8 @@ The first run downloads the model weights. Search also writes `contact_sheet.jpg
   square end crops and six overlapping tiles) so small objects appear larger.
 - Score: cosine similarity between the query and the frame's best view. It ranks
   frames; it is not a probability.
-- `status` is always `FOUND`. Rejecting queries with no match is not implemented.
+- `status` is `NOT_FOUND` when BLIP's best match probability on the top 5 frames is below 0.15.
+  The first search downloads this second model. See REJECTION_NOTES.md for its limits.
 
 ## Known limits
 

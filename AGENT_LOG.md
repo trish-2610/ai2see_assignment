@@ -18,3 +18,12 @@ proof of temporal understanding; `queries_test.json` is provided to test this.
 compared ranked frames: Q08 evidence rank went from 74 to 1, and Q01 became wrong.
 
 **Decision:** Keep the tiles, and report the Q01 regression and the higher indexing cost.
+
+## Checkpoint 3
+
+**Instruction:** Return NOT_FOUND for requests with no matching evidence.
+
+**Check:** Saved the baseline first, then scored all 20 queries with BLIP. It still accepted
+Q14, Q18 and Q20, which are absent, and rejected Q17, which is present.
+
+**Decision:** Add the BLIP threshold, and report it as a weak rule without held-out evaluation.
